@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Kigali Craft - Full Building</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        body { margin: 0; overflow: hidden; background: #87ceeb; font-family: 'Segoe UI', sans-serif; }
+        #ui { 
+            position: absolute; top: 20px; left: 20px; z-index: 10; 
+            background: rgba(0,0,0,0.8); color: #00ffcc; padding: 15px; 
+            border-radius: 8px; border: 1px solid #005a8f; pointer-events: none;
+        }
+        #hotbar {
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 8px; background: rgba(0,0,0,0.6); padding: 10px; border-radius: 12px;
+        }
+        .slot {
+            width: 50px; height: 50px; border: 3px solid #444; border-radius: 4px;
+            display: flex; align-items: center; justify-content: center; font-weight: bold; color: white;
+        }
+        .slot.active { border-color: #00ffcc; background: rgba(0, 255, 204, 0.2); transform: scale(1.1); }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 20px; height: 20px;
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 100;
+        }
+        #crosshair::before, #crosshair::after { content: ""; position: absolute; background: white; }
+        #crosshair::before { top: 50%; width: 100%; height: 2px; }
+        #crosshair::after { left: 50%; width: 2px; height: 100%; }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <b>KIGALI CRAFT v2.0</b><br>
+    Material: <span id="currentBlockName">Grass</span><br>
+    <small>1-6: Select | WASD: Move | Space: Jump<br>Left Click: Destroy | Right Click: Place Block</small>
+</div>
+
+<div id="hotbar">
+    <div class="slot active" id="slot1" style="background: #567d46;">1</div>
+    <div class="slot" id="slot2" style="background: #8b4513;">2</div>
+    <div class="slot" id="slot3" style="background: #808080;">3</div>
+    <div class="slot" id="slot4" style="background: #5d4037;">4</div>
+    <div class="slot" id="slot5" style="background: #b22222;">5</div>
+    <div class="slot" id="slot6" style="background: #0077be; opacity: 0.7;">6</div>
+</div>
+
+<div id="crosshair"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from "three";
+
+/** CONSTANTS **/
+const BSIZE = 5;
+const BLOCK_TYPES = {
+    1: { name: "Grass", color: 0x567d46, op: 1 },
+    2: { name: "Dirt",  color: 0x8b4513, op: 1 },
+    3: { name: "Stone", color: 0x808080, op: 1 },
+    4: { name: "Wood",  color: 0x5d4037, op: 1 },
+    5: { name: "Brick", color: 0xb22222, op: 1 },
+    6: { name: "Water", color: 0x0077be, op: 0.6 }
+};
+let activeType = 1;
+
+/** SCENE SETUP **/
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+scene.add(ambient);
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(50, 100, 50);
+scene.add(sun);
+
+const boxGeo = new THREE.BoxGeometry(BSIZE, BSIZE, BSIZE);
+const objects = [];
+
+/** WORLD GEN ENGINE **/
+function addBlock(x, y, z, type) {
+    const mat = new THREE.MeshLambertMaterial({ 
+        color: BLOCK_TYPES[type].color, 
+        transparent: BLOCK_TYPES[type].op < 1, 
+        opacity: BLOCK_TYPES[type].op 
+    });
+    const block = new THREE.Mesh(boxGeo, mat);
+    // Snap to grid
+    block.position.set(x, y, z);
+    scene.add(block);
+    objects.push(block);
+    return block;
+}
+
+// Generate Starter Island
+for (let x = -20; x <= 20; x++) {
+    for (let z = -20; z <= 20; z++) {
+        const dist = Math.sqrt(x*x + z*z);
+        if (dist < 7) {
+            addBlock(x * BSIZE, -BSIZE, z * BSIZE, 6); // Lake
+        } else {
+            addBlock(x * BSIZE, -BSIZE, z * BSIZE, 1); // Grass Floor
+            // Random Trees
+            if (dist > 10 && Math.random() < 0.02) {
+                for(let i=0; i<3; i++) addBlock(x*BSIZE, i*BSIZE, z*BSIZE, 4); // Trunk
+                addBlock(x*BSIZE, 3*BSIZE, z*BSIZE, 1); // Leaves
+            }
+        }
+    }
+}
+
+/** ANIMAL AI (SHEEP) **/
+const sheep = new THREE.Group();
+const sBody = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 5), new THREE.MeshLambertMaterial({color: 0xeeeeee}));
+const sHead = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshLambertMaterial({color: 0xdddddd}));
+sHead.position.set(0, 1, 3);
+sheep.add(sBody, sHead);
+sheep.position.set(15, 2, -15);
+scene.add(sheep);
+
+/** INTERACTION ENGINE (BUILD/BREAK) **/
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2(0, 0);
+
+window.addEventListener('mousedown', (e) => {
+    if (document.pointerLockElement !== document.body) {
+        document.body.requestPointerLock();
+        return;
+    }
+    
+    raycaster.setFromCamera(mouse, camera);
+    const intersects = raycaster.intersectObjects(objects);
+
+    if (intersects.length > 0) {
+        const intersect = intersects[0];
+        
+        if (e.button === 0) { // BREAK
+            if (intersect.object.position.y >= 0 || objects.length > 400) {
+                scene.remove(intersect.object);
+                objects.splice(objects.indexOf(intersect.object), 1);
+            }
+        } 
+        else if (e.button === 2) { // BUILD (Stacking logic)
+            const normal = intersect.face.normal;
+            const newPos = new THREE.Vector3().copy(intersect.object.position);
+            
+            // Add block to the exact face clicked
+            newPos.x += normal.x * BSIZE;
+            newPos.y += normal.y * BSIZE;
+            newPos.z += normal.z * BSIZE;
+            
+            addBlock(newPos.x, newPos.y, newPos.z, activeType);
+        }
+    }
+});
+
+/** MOVEMENT & KEYS **/
+let keys = {};
+window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    if (e.key >= 1 && e.key <= 6) {
+        activeType = e.key;
+        document.querySelectorAll('.slot').forEach(s => s.classList.remove('active'));
+        document.getElementById('slot' + e.key).classList.add('active');
+        document.getElementById('currentBlockName').textContent = BLOCK_TYPES[e.key].name;
+    }
+});
+window.addEventListener('keyup', (e) => keys[e.code] = false);
+window.addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement === document.body) {
+        camera.rotation.y -= e.movementX * 0.002;
+        camera.rotation.x -= e.movementY * 0.002;
+        camera.rotation.x = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.rotation.x));
+    }
+});
+
+/** GAME LOOP **/
+let velY = 0;
+camera.position.set(0, 15, 40);
+camera.rotation.order = "YXZ";
+
+function animate() {
+    requestAnimationFrame(animate);
+
+    // Physics
+    camera.position.y += velY;
+    if (camera.position.y > 10) velY -= 0.05; // Gravity
+    else { 
+        camera.position.y = 10; 
+        velY = 0; 
+        if(keys['Space']) velY = 1.0; 
+    }
+
+    const speed = 0.5;
+    if(keys['KeyW']) camera.translateZ(-speed);
+    if(keys['KeyS']) camera.translateZ(speed);
+    if(keys['KeyA']) camera.translateX(-speed);
+    if(keys['KeyD']) camera.translateX(speed);
+
+    // Sheep wandering
+    sheep.position.z += Math.sin(Date.now() * 0.0005) * 0.05;
+    sheep.rotation.y += 0.005;
+
+    // Day/Night Cycle
+    const time = Date.now() * 0.0001;
+    const skyCol = new THREE.Color().setHSL(0.6, 0.5, Math.max(0.2, Math.sin(time) * 0.5 + 0.5));
+    scene.background = skyCol;
+
+    renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+</script>
+</body>
+</html>
